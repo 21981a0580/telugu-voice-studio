@@ -635,7 +635,7 @@ class IndicF5Engine:
             "calm": {"speed_mul": 0.94, "cfg": 1.9},
             "neutral": {"speed_mul": 1.00, "cfg": 2.0},
         }
-        nfe_steps = 32 if self._device == "cuda" else 16
+        nfe_steps = 32 if self._device == "cuda" else 12
 
         parts: List[np.ndarray] = []
         used_styles: List[str] = []

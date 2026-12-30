@@ -10,11 +10,13 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 import time
 import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import anyio
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, Response
@@ -51,6 +53,7 @@ app.add_middleware(
 tts_engine = TTSEngine(models_dir=MODELS_DIR, outputs_dir=OUTPUTS_DIR)
 cloner_engine = IndicF5Engine(cloned_dir=MODELS_DIR / "cloned", outputs_dir=OUTPUTS_DIR)
 dataset_manager = DatasetManager(data_dir=DATA_DIR)
+_inference_lock = threading.Lock()
 
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 app.mount("/media/outputs", StaticFiles(directory=str(OUTPUTS_DIR)), name="outputs")
@@ -169,13 +172,17 @@ async def create_cloned_voice(
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Uploaded audio file is empty.")
     try:
-        profile = cloner_engine.create_cloned_voice(
-            audio_bytes=raw_bytes,
-            original_filename=audio.filename or "voice.mp3",
-            name=name,
-            language=language,
-            manual_ref_text=ref_text,
-        )
+        def _run_clone() -> Dict[str, Any]:
+            with _inference_lock:
+                return cloner_engine.create_cloned_voice(
+                    audio_bytes=raw_bytes,
+                    original_filename=audio.filename or "voice.mp3",
+                    name=name,
+                    language=language,
+                    manual_ref_text=ref_text,
+                )
+
+        profile = await anyio.to_thread.run_sync(_run_clone)
         model_id = f"clone:{profile['slug']}"
         if set_default:
             set_default_model_id(model_id)
@@ -201,29 +208,20 @@ async def delete_cloned_voice(slug: str) -> Dict[str, Any]:
 @app.post("/api/tts/generate")
 async def generate_speech(req: GenerateRequest) -> Dict[str, Any]:
     selected_model = req.model_id or get_default_model_id()
-    expressions_used: Optional[List[str]] = None
-    try:
-        if selected_model.startswith("clone:"):
-            slug = selected_model.split("clone:", 1)[1]
-            res_dict = cloner_engine.synthesize_cloned(
-                text=req.text,
-                slug=slug,
-                output_format=req.output_format,
-                expression_mode=req.expression_mode,
-                sentence_pause_ms=req.sentence_pause_ms,
-                speaking_rate=req.speaking_rate,
-            )
-            out_path = res_dict["output_path"]
-            filename = res_dict["filename"]
-            fmt = res_dict["format"]
-            duration_sec = res_dict["duration_sec"]
-            sample_rate = res_dict["sample_rate"]
-            generation_sec = res_dict["generation_sec"]
-            chunks_count = res_dict["chunks_count"]
-            device_used = res_dict["device_used"]
-            expressions_used = res_dict.get("expressions_used")
-        else:
-            result = tts_engine.synthesize(
+
+    def _run_tts() -> Dict[str, Any]:
+        with _inference_lock:
+            if selected_model.startswith("clone:"):
+                slug = selected_model.split("clone:", 1)[1]
+                return cloner_engine.synthesize_cloned(
+                    text=req.text,
+                    slug=slug,
+                    output_format=req.output_format,
+                    expression_mode=req.expression_mode,
+                    sentence_pause_ms=req.sentence_pause_ms,
+                    speaking_rate=req.speaking_rate,
+                )
+            res = tts_engine.synthesize(
                 text=req.text,
                 model_id=selected_model,
                 output_format=req.output_format,
@@ -232,14 +230,29 @@ async def generate_speech(req: GenerateRequest) -> Dict[str, Any]:
                 noise_scale_duration=req.noise_scale_duration,
                 sentence_pause_ms=req.sentence_pause_ms,
             )
-            out_path = result.output_path
-            filename = result.filename
-            fmt = result.format
-            duration_sec = result.duration_sec
-            sample_rate = result.sample_rate
-            generation_sec = result.generation_sec
-            chunks_count = result.chunks_count
-            device_used = result.device_used
+            return {
+                "output_path": res.output_path,
+                "filename": res.filename,
+                "format": res.format,
+                "duration_sec": res.duration_sec,
+                "sample_rate": res.sample_rate,
+                "generation_sec": res.generation_sec,
+                "chunks_count": res.chunks_count,
+                "device_used": res.device_used,
+                "expressions_used": None,
+            }
+
+    try:
+        res_dict = await anyio.to_thread.run_sync(_run_tts)
+        out_path = res_dict["output_path"]
+        filename = res_dict["filename"]
+        fmt = res_dict["format"]
+        duration_sec = res_dict["duration_sec"]
+        sample_rate = res_dict["sample_rate"]
+        generation_sec = res_dict["generation_sec"]
+        chunks_count = res_dict["chunks_count"]
+        device_used = res_dict["device_used"]
+        expressions_used = res_dict.get("expressions_used")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -352,12 +365,14 @@ async def record_or_upload_clip(
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="Empty audio upload.")
     try:
-        clip = dataset_manager.save_clip(
-            audio_bytes=raw_bytes,
-            original_filename=audio.filename or "recording.webm",
-            text=text,
-            trim_silence=trim_silence,
-            prompt_index=prompt_index,
+        clip = await anyio.to_thread.run_sync(
+            lambda: dataset_manager.save_clip(
+                audio_bytes=raw_bytes,
+                original_filename=audio.filename or "recording.webm",
+                text=text,
+                trim_silence=trim_silence,
+                prompt_index=prompt_index,
+            )
         )
         clip["audio_url"] = f"/media/dataset/{clip['filename']}"
         return {"clip": clip}
