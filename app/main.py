@@ -61,12 +61,16 @@ app.mount(
 
 class GenerateRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=25000)
-    model_id: str = Field(default="base:facebook/mms-tts-tel")
+    model_id: Optional[str] = Field(default=None)
     output_format: str = Field(default="mp3")
     speaking_rate: float = Field(default=1.0, ge=0.5, le=1.8)
     noise_scale: float = Field(default=0.667, ge=0.1, le=1.2)
     noise_scale_duration: float = Field(default=0.8, ge=0.1, le=1.5)
     sentence_pause_ms: int = Field(default=260, ge=0, le=1500)
+
+
+class SetDefaultModelRequest(BaseModel):
+    model_id: str = Field(..., min_length=1)
 
 
 class CustomPromptsRequest(BaseModel):
@@ -101,15 +105,28 @@ async def get_status() -> Dict[str, Any]:
 
 @app.get("/api/models")
 async def list_models() -> Dict[str, Any]:
-    return {"models": tts_engine.list_models()}
+    return {
+        "models": tts_engine.list_models(),
+        "default_model_id": tts_engine.get_default_model_id(),
+    }
+
+
+@app.post("/api/models/default")
+async def set_default_model(req: SetDefaultModelRequest) -> Dict[str, Any]:
+    try:
+        saved = tts_engine.set_default_model_id(req.model_id)
+        return {"default_model_id": saved}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/api/tts/generate")
 async def generate_speech(req: GenerateRequest) -> Dict[str, Any]:
+    selected_model = req.model_id or tts_engine.get_default_model_id()
     try:
         result = tts_engine.synthesize(
             text=req.text,
-            model_id=req.model_id,
+            model_id=selected_model,
             output_format=req.output_format,
             speaking_rate=req.speaking_rate,
             noise_scale=req.noise_scale,
@@ -358,7 +375,10 @@ async def import_custom_model(
         encoding="utf-8",
     )
 
-    return {"imported": True, "model_id": f"custom:{slug}", "slug": slug, "meta": meta}
+    model_id = f"custom:{slug}"
+    tts_engine.set_default_model_id(model_id)
+
+    return {"imported": True, "model_id": model_id, "slug": slug, "meta": meta, "is_default": True}
 
 
 @app.delete("/api/models/{slug}")

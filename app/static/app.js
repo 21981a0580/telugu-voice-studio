@@ -64,6 +64,7 @@ async function loadModels(selectId = null) {
     const res = await fetch("/api/models");
     const data = await res.json();
     state.models = data.models || [];
+    state.defaultModelId = data.default_model_id || "base:facebook/mms-tts-tel";
 
     const select = $("modelSelect");
     const prevValue = selectId || select.value;
@@ -78,7 +79,8 @@ async function loadModels(selectId = null) {
       customModels.forEach((m) => {
         const opt = document.createElement("option");
         opt.value = m.id;
-        opt.textContent = `${m.name} (${m.language_label})`;
+        const defTag = m.id === state.defaultModelId ? " ★ Default" : "";
+        opt.textContent = `${m.name} (${m.language_label})${defTag}`;
         grp.appendChild(opt);
       });
       select.appendChild(grp);
@@ -96,6 +98,8 @@ async function loadModels(selectId = null) {
 
     if (prevValue && state.models.some((m) => m.id === prevValue)) {
       select.value = prevValue;
+    } else if (state.defaultModelId && state.models.some((m) => m.id === state.defaultModelId)) {
+      select.value = state.defaultModelId;
     } else if (customModels.length > 0) {
       select.value = customModels[0].id;
     } else {
@@ -123,19 +127,35 @@ function renderCustomModelsList(customModels) {
   }
   wrap.innerHTML = "";
   customModels.forEach((m) => {
+    const isDef = m.id === state.defaultModelId;
     const row = document.createElement("div");
     row.className = "model-row";
     row.innerHTML = `
       <div>
-        <strong>${escapeHtml(m.name)}</strong>
+        <strong>${escapeHtml(m.name)}</strong> ${isDef ? '<span class="badge">★ Default Voice</span>' : ""}
         <div class="list-item-meta">${escapeHtml(m.language_label)} · Imported ${escapeHtml(m.created_at || "")}</div>
       </div>
       <div class="inline-actions">
+        ${isDef ? "" : `<button class="btn secondary sm def-model-btn" data-id="${escapeHtml(m.id)}">Set Default</button>`}
         <button class="btn primary sm use-model-btn" data-id="${escapeHtml(m.id)}">Use Voice</button>
         <button class="btn ghost sm del-model-btn" data-slug="${escapeHtml(m.slug)}">Delete</button>
       </div>
     `;
     wrap.appendChild(row);
+  });
+
+  wrap.querySelectorAll(".def-model-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const res = await fetch("/api/models/default", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model_id: btn.dataset.id }),
+      });
+      if (res.ok) {
+        showToast("Default voice updated!", "success");
+        await loadModels(btn.dataset.id);
+      }
+    });
   });
 
   wrap.querySelectorAll(".use-model-btn").forEach((btn) => {

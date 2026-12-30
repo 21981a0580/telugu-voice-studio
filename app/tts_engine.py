@@ -309,6 +309,32 @@ class TTSEngine:
         models.extend(BASE_MODELS)
         return models
 
+    def get_default_model_id(self) -> str:
+        """Return the saved default voice, else first custom voice, else base Telugu."""
+        models = self.list_models()
+        valid_ids = {m["id"] for m in models}
+        pref_file = self.models_dir / "default_voice.json"
+        if pref_file.exists():
+            try:
+                saved = json.loads(pref_file.read_text(encoding="utf-8")).get("model_id")
+                if saved in valid_ids:
+                    return str(saved)
+            except Exception:
+                pass
+        for m in models:
+            if m.get("type") == "custom":
+                return str(m["id"])
+        return "base:facebook/mms-tts-tel"
+
+    def set_default_model_id(self, model_id: str) -> str:
+        models = self.list_models()
+        valid_ids = {m["id"] for m in models}
+        if model_id not in valid_ids:
+            raise ValueError(f"Model '{model_id}' not found.")
+        pref_file = self.models_dir / "default_voice.json"
+        pref_file.write_text(json.dumps({"model_id": model_id}, indent=2), encoding="utf-8")
+        return model_id
+
     def _resolve_model_source(self, model_id: str) -> Tuple[str, str]:
         """Returns (path_or_hf_id, language_code)."""
         if model_id.startswith("custom:"):
