@@ -1,0 +1,10 @@
+.venv
+.git
+.gitignore
+__pycache__
+data
+outputs
+models
+training/_work
+start.bat
+*.pyc

@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Telugu Voice Studio — Free Local Custom Voice TTS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Telugu:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">🎙️</div>
+        <div>
+          <h1>Telugu Voice Studio</h1>
+          <p class="subtitle">100% Free &amp; Local Custom Voice Model Trainer &amp; Speech Generator</p>
+        </div>
+      </div>
+      <div class="status-pills" id="statusPills">
+        <span class="pill" id="devicePill">Checking hardware...</span>
+        <span class="pill" id="datasetPill">0 clips · 0.0 min</span>
+        <span class="pill accent" id="modelsPill">0 custom voices</span>
+      </div>
+    </header>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="generate" role="tab" aria-selected="true">
+        <span>🔊</span> Generate Speech
+      </button>
+      <button class="tab" data-tab="dataset" role="tab" aria-selected="false">
+        <span>🎤</span> Record Dataset
+      </button>
+      <button class="tab" data-tab="train" role="tab" aria-selected="false">
+        <span>🧠</span> Train &amp; Import Voice
+      </button>
+    </nav>
+
+    <main class="content">
+      <!-- TAB 1: GENERATE SPEECH -->
+      <section class="panel active" id="tab-generate">
+        <div class="grid-two">
+          <div class="card main-card">
+            <div class="card-head">
+              <h2>Paste Text &amp; Generate Audio</h2>
+              <div class="inline-actions">
+                <button class="btn ghost sm" id="sampleTeluguBtn" type="button">Insert Telugu Sample</button>
+                <button class="btn ghost sm" id="clearTextBtn" type="button">Clear</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="modelSelect">Voice Model</label>
+              <select id="modelSelect"></select>
+              <small class="hint" id="modelDesc"></small>
+            </div>
+
+            <div class="field">
+              <label for="ttsText">
+                Text to Speak
+                <span class="counter" id="charCounter">0 chars</span>
+              </label>
+              <textarea
+                id="ttsText"
+                class="telugu-input"
+                rows="8"
+                placeholder="ఇక్కడ మీ తెలుగు టెక్స్ట్‌ను పేస్ట్ చేయండి... (Paste your Telugu or other language text here. Long paragraphs are automatically split and stitched seamlessly.)"
+              ></textarea>
+            </div>
+
+            <div class="controls-grid">
+              <div class="field">
+                <label for="formatSelect">Audio Format</label>
+                <select id="formatSelect">
+                  <option value="mp3" selected>MP3 (192 kbps — small &amp; shareable)</option>
+                  <option value="wav">WAV (16-bit PCM — lossless)</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label for="speedRange">Speaking Speed: <strong id="speedVal">1.00×</strong></label>
+                <input type="range" id="speedRange" min="0.65" max="1.45" step="0.05" value="1.0" />
+              </div>
+
+              <div class="field">
+                <label for="expressiveRange">Expressiveness: <strong id="expressiveVal">0.67</strong></label>
+                <input type="range" id="expressiveRange" min="0.2" max="1.0" step="0.05" value="0.67" />
+              </div>
+
+              <div class="field">
+                <label for="pauseRange">Sentence Pause: <strong id="pauseVal">260 ms</strong></label>
+                <input type="range" id="pauseRange" min="0" max="800" step="20" value="260" />
+              </div>
+            </div>
+
+            <div class="generate-bar">
+              <button class="btn primary lg" id="generateBtn" type="button">
+                Generate Audio File
+              </button>
+              <span class="gen-status" id="genStatus"></span>
+            </div>
+
+            <div class="result-box hidden" id="resultBox">
+              <div class="result-head">
+                <div>
+                  <strong id="resultFilename">voice.mp3</strong>
+                  <span class="meta" id="resultMeta"></span>
+                </div>
+                <a class="btn success sm" id="resultDownload" download>⬇ Download Audio</a>
+              </div>
+              <audio id="resultAudio" controls></audio>
+            </div>
+          </div>
+
+          <aside class="card side-card">
+            <div class="card-head">
+              <h2>Recent Audio Files</h2>
+              <button class="btn ghost sm" id="refreshOutputsBtn" type="button">Refresh</button>
+            </div>
+            <div class="list-scroll" id="outputsList">
+              <p class="empty">No audio files generated yet.</p>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- TAB 2: RECORD DATASET -->
+      <section class="panel" id="tab-dataset">
+        <div class="card progress-card">
+          <div class="progress-top">
+            <div>
+              <h2>Your Voice Dataset Progress</h2>
+              <p class="hint" id="readinessLabel">Record 10–30 minutes (~100–250 clean clips) in a quiet room for your custom Telugu voice.</p>
+            </div>
+            <div class="progress-numbers">
+              <strong id="dsDuration">0.0 min</strong>
+              <span id="dsClipCount">0 clips</span>
+            </div>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="dsProgressFill" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <div class="grid-two">
+          <div class="card main-card">
+            <div class="card-head">
+              <h2>Recording Teleprompter</h2>
+              <div class="inline-actions">
+                <select id="promptLangSelect" class="compact-select">
+                  <option value="tel" selected>Telugu Prompts (80)</option>
+                  <option value="eng">English Prompts (10)</option>
+                </select>
+                <button class="btn ghost sm" id="nextUnrecordedBtn" type="button">Next Unrecorded</button>
+              </div>
+            </div>
+
+            <div class="prompt-nav">
+              <button class="btn ghost sm" id="prevPromptBtn" type="button">← Prev</button>
+              <span id="promptCounter">Prompt 1 / 80</span>
+              <span class="badge hidden" id="promptRecordedBadge">✓ Recorded</span>
+              <button class="btn ghost sm" id="nextPromptBtn" type="button">Next →</button>
+            </div>
+
+            <div class="field">
+              <label for="promptTextEdit">Read this sentence clearly (you can also edit it):</label>
+              <textarea id="promptTextEdit" class="telugu-input prompt-box" rows="3"></textarea>
+            </div>
+
+            <div class="recorder-stage">
+              <div class="meter-wrap">
+                <canvas id="levelCanvas" width="420" height="44"></canvas>
+                <span class="rec-timer" id="recTimer">00:00</span>
+              </div>
+
+              <div class="recorder-buttons">
+                <button class="btn danger lg" id="recordBtn" type="button">● Start Recording</button>
+                <button class="btn secondary lg hidden" id="stopBtn" type="button">■ Stop</button>
+                <label class="checkbox-inline">
+                  <input type="checkbox" id="trimSilenceCheck" checked />
+                  Auto-trim silence (16 kHz WAV)
+                </label>
+              </div>
+
+              <div class="preview-take hidden" id="previewTake">
+                <audio id="takeAudio" controls></audio>
+                <div class="take-actions">
+                  <button class="btn success" id="saveClipBtn" type="button">✓ Save Clip &amp; Next</button>
+                  <button class="btn ghost" id="discardTakeBtn" type="button">↺ Re-record</button>
+                </div>
+              </div>
+              <p class="hint" id="recorderStatus"></p>
+            </div>
+
+            <details class="extra-box">
+              <summary>+ Upload an existing audio recording (.wav / .mp3 / .m4a)</summary>
+              <div class="extra-inner">
+                <p class="hint">Already recorded clips on your phone or mic? Upload one with its matching Telugu transcript below.</p>
+                <div class="field">
+                  <label for="uploadClipFile">Audio File</label>
+                  <input type="file" id="uploadClipFile" accept="audio/*" />
+                </div>
+                <div class="field">
+                  <label for="uploadClipText">Exact Spoken Transcript</label>
+                  <textarea id="uploadClipText" class="telugu-input" rows="2" placeholder="Paste the exact Telugu sentence spoken in the clip..."></textarea>
+                </div>
+                <button class="btn secondary sm" id="uploadClipBtn" type="button">Add to Dataset</button>
+              </div>
+            </details>
+
+            <details class="extra-box">
+              <summary>+ Paste your own Telugu script to add more prompts</summary>
+              <div class="extra-inner">
+                <p class="hint">Paste a story, news article, or YouTube script. Each sentence will be added to your prompt queue.</p>
+                <textarea id="customPromptsInput" class="telugu-input" rows="4" placeholder="మీ స్వంత తెలుగు వాక్యాలను ఇక్కడ పేస్ట్ చేయండి..."></textarea>
+                <button class="btn secondary sm" id="addPromptsBtn" type="button">Split &amp; Add Prompts</button>
+              </div>
+            </details>
+          </div>
+
+          <aside class="card side-card">
+            <div class="card-head">
+              <h2>Recorded Clips</h2>
+              <a class="btn primary sm" id="quickExportBtn" href="/api/dataset/export">⬇ Export ZIP</a>
+            </div>
+            <div class="list-scroll" id="clipsList">
+              <p class="empty">No recordings yet. Click Start Recording to capture your first clip!</p>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- TAB 3: TRAIN & IMPORT MODEL -->
+      <section class="panel" id="tab-train">
+        <div class="steps-grid">
+          <div class="card step-card">
+            <div class="step-num">1</div>
+            <h3>Export Your Voice Dataset</h3>
+            <p class="hint">
+              Packages all your 16 kHz mono WAV recordings + <code>metadata.csv</code> into a Hugging Face ready ZIP archive.
+            </p>
+            <div class="stat-box" id="trainDatasetStats">0 clips · 0.0 minutes recorded</div>
+            <a class="btn primary" id="exportDatasetBtn" href="/api/dataset/export">⬇ Download Dataset ZIP</a>
+          </div>
+
+          <div class="card step-card">
+            <div class="step-num">2</div>
+            <h3>Train Custom Model (Free GPU)</h3>
+            <p class="hint">
+              Fine-tunes Meta MMS-TTS (<code>facebook/mms-tts-tel</code>) on your voice in ~20–30 minutes using a <strong>free Google Colab T4 GPU</strong> (no paid APIs, $0 cost).
+            </p>
+            <ol class="mini-steps">
+              <li>Download the Colab notebook below.</li>
+              <li>Open <a href="https://colab.research.google.com/" target="_blank" rel="noopener">colab.research.google.com</a> → Upload notebook.</li>
+              <li>Set <strong>Runtime → Change runtime type → T4 GPU</strong>.</li>
+              <li>Upload <code>telugu_voice_dataset.zip</code>, run all cells, and download <code>my_voice_model.zip</code>.</li>
+            </ol>
+            <a class="btn secondary" href="/api/training/notebook" download>⬇ Download Colab Notebook (.ipynb)</a>
+            <p class="hint small-note">Prefer offline training? Run <code>training/train_local.py</code> (8GB+ GPU or WSL2 recommended).</p>
+          </div>
+
+          <div class="card step-card">
+            <div class="step-num">3</div>
+            <h3>Import Your Trained Voice</h3>
+            <p class="hint">
+              Drop in the <code>my_voice_model.zip</code> from Colab (or local training) and use it forever locally with zero fees!
+            </p>
+            <form id="importModelForm">
+              <div class="field">
+                <label for="voiceNameInput">Voice Name</label>
+                <input type="text" id="voiceNameInput" required placeholder="e.g. My Telugu Voice v1" />
+              </div>
+              <div class="field">
+                <label for="voiceLangSelect">Language</label>
+                <select id="voiceLangSelect">
+                  <option value="tel" selected>Telugu (తెలుగు)</option>
+                  <option value="eng">English</option>
+                  <option value="hin">Hindi (हिन्दी)</option>
+                  <option value="tam">Tamil (தமிழ்)</option>
+                  <option value="kan">Kannada (ಕನ್ನಡ)</option>
+                  <option value="mal">Malayalam (മലയാളം)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="modelZipInput">Trained Model ZIP</label>
+                <input type="file" id="modelZipInput" accept=".zip" required />
+              </div>
+              <button class="btn success" type="submit" id="importModelBtn">Import Voice Model</button>
+              <p class="hint" id="importStatus"></p>
+            </form>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top: 18px;">
+          <div class="card-head">
+            <h2>Your Installed Custom Voices</h2>
+            <button class="btn ghost sm" id="refreshModelsBtn" type="button">Refresh</button>
+          </div>
+          <div id="customModelsList">
+            <p class="empty">No custom voice models imported yet. Record your dataset, run the free Colab trainer, and import your model ZIP above!</p>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
