@@ -30,11 +30,14 @@
       <button class="tab active" data-tab="generate" role="tab" aria-selected="true">
         <span>🔊</span> Generate Speech
       </button>
+      <button class="tab" data-tab="clone" role="tab" aria-selected="false">
+        <span>✨</span> Clone Your Voice
+      </button>
       <button class="tab" data-tab="dataset" role="tab" aria-selected="false">
         <span>🎤</span> Record Dataset
       </button>
       <button class="tab" data-tab="train" role="tab" aria-selected="false">
-        <span>🧠</span> Train &amp; Import Voice
+        <span>🧠</span> Train &amp; Import
       </button>
     </nav>
 
@@ -71,6 +74,17 @@
             </div>
 
             <div class="controls-grid">
+              <div class="field">
+                <label for="expressionSelect">Expression / Emotion Style</label>
+                <select id="expressionSelect">
+                  <option value="auto" selected>✨ Auto — Match Text Emotion (Recommended)</option>
+                  <option value="expressive">🎭 Storytelling / Expressive</option>
+                  <option value="energetic">🔥 Dramatic / Energetic</option>
+                  <option value="calm">🌿 Warm / Calm</option>
+                  <option value="neutral">🎯 Balanced / Clear</option>
+                </select>
+              </div>
+
               <div class="field">
                 <label for="formatSelect">Audio Format</label>
                 <select id="formatSelect">
@@ -121,6 +135,78 @@
             </div>
             <div class="list-scroll" id="outputsList">
               <p class="empty">No audio files generated yet.</p>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- TAB 2: CLONE YOUR VOICE (INSTANT EXPRESSIVE CLONING) -->
+      <section class="panel" id="tab-clone">
+        <div class="grid-two">
+          <div class="card main-card">
+            <div class="card-head">
+              <h2>✨ Instant Expressive Voice Cloner</h2>
+            </div>
+            <p class="hint" style="margin-bottom: 16px;">
+              Upload any audio recording (<strong>10 seconds up to 10 minutes</strong> — MP3, WAV, M4A, OGG) and click <strong>Clone Voice</strong>.
+              Our AI automatically extracts multiple expressive speaking styles (<em>Storytelling, Dramatic, Warm, Neutral</em>) from your audio so generated speech sounds naturally expressive based on the text — never flat robotic reading!
+            </p>
+
+            <form id="cloneVoiceForm">
+              <div class="field">
+                <label for="cloneNameInput">Voice Name</label>
+                <input type="text" id="cloneNameInput" required placeholder="e.g. Siva Telugu Voice, Narrator, Friend's Voice" />
+              </div>
+
+              <div class="field">
+                <label for="cloneLangSelect">Primary Language</label>
+                <select id="cloneLangSelect">
+                  <option value="tel" selected>Telugu (తెలుగు)</option>
+                  <option value="hin">Hindi (हिन्दी)</option>
+                  <option value="tam">Tamil (தமிழ்)</option>
+                  <option value="kan">Kannada (ಕನ್ನಡ)</option>
+                  <option value="mal">Malayalam (മലയാളം)</option>
+                  <option value="ben">Bengali (বাংলা)</option>
+                  <option value="mar">Marathi (मराठी)</option>
+                  <option value="guj">Gujarati (ગુજરાતી)</option>
+                  <option value="eng">English (Indian)</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label for="cloneAudioInput">Voice Recording (10 sec – 10 minutes)</label>
+                <input type="file" id="cloneAudioInput" accept="audio/*" required />
+                <small class="hint">Clean voice audio without loud background music works best. Longer 5–10 min recordings let the AI extract richer emotional styles!</small>
+              </div>
+
+              <div class="field">
+                <label class="checkbox-inline">
+                  <input type="checkbox" id="cloneSetDefaultCheck" checked />
+                  Make this my Default Voice automatically
+                </label>
+              </div>
+
+              <details class="extra-box" style="margin-bottom: 14px;">
+                <summary>Optional: Provide manual reference transcript (only for short &lt;10s clips)</summary>
+                <div class="extra-inner">
+                  <textarea id="cloneRefTextInput" class="telugu-input" rows="2" placeholder="Leave blank for automatic transcription..."></textarea>
+                </div>
+              </details>
+
+              <div class="generate-bar">
+                <button class="btn primary lg" type="submit" id="cloneVoiceBtn">✨ Clone Voice Now</button>
+                <span class="gen-status" id="cloneStatus"></span>
+              </div>
+            </form>
+          </div>
+
+          <aside class="card side-card">
+            <div class="card-head">
+              <h2>Your Cloned Voices</h2>
+              <button class="btn ghost sm" id="refreshClonesBtn" type="button">Refresh</button>
+            </div>
+            <div class="list-scroll" id="clonedVoicesList">
+              <p class="empty">No cloned voices yet. Upload an audio recording on the left and click Clone Voice!</p>
             </div>
           </aside>
         </div>

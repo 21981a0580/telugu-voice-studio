@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 from app.dataset_manager import DatasetManager
 from app.prompts_telugu import ENGLISH_PROMPTS, TELUGU_PROMPTS
 from app.tts_engine import TTSEngine
+from app.voice_cloner import IndicF5Engine
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -48,15 +49,47 @@ app.add_middleware(
 )
 
 tts_engine = TTSEngine(models_dir=MODELS_DIR, outputs_dir=OUTPUTS_DIR)
+cloner_engine = IndicF5Engine(cloned_dir=MODELS_DIR / "cloned", outputs_dir=OUTPUTS_DIR)
 dataset_manager = DatasetManager(data_dir=DATA_DIR)
 
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 app.mount("/media/outputs", StaticFiles(directory=str(OUTPUTS_DIR)), name="outputs")
+app.mount("/media/cloned", StaticFiles(directory=str(cloner_engine.cloned_dir)), name="cloned_voices")
 app.mount(
     "/media/dataset",
     StaticFiles(directory=str(dataset_manager.wavs_dir)),
     name="dataset_wavs",
 )
+
+
+def get_all_models() -> List[Dict[str, Any]]:
+    return cloner_engine.list_cloned_voices() + tts_engine.list_models()
+
+
+def get_default_model_id() -> str:
+    all_models = get_all_models()
+    valid_ids = {m["id"] for m in all_models}
+    pref_file = MODELS_DIR / "default_voice.json"
+    if pref_file.exists():
+        try:
+            saved = json.loads(pref_file.read_text(encoding="utf-8")).get("model_id")
+            if saved in valid_ids:
+                return str(saved)
+        except Exception:
+            pass
+    for m in all_models:
+        if m.get("type") in ("clone", "custom"):
+            return str(m["id"])
+    return "base:facebook/mms-tts-tel"
+
+
+def set_default_model_id(model_id: str) -> str:
+    valid_ids = {m["id"] for m in get_all_models()}
+    if model_id not in valid_ids:
+        raise ValueError(f"Model '{model_id}' not found.")
+    pref_file = MODELS_DIR / "default_voice.json"
+    pref_file.write_text(json.dumps({"model_id": model_id}, indent=2), encoding="utf-8")
+    return model_id
 
 
 class GenerateRequest(BaseModel):
@@ -67,6 +100,7 @@ class GenerateRequest(BaseModel):
     noise_scale: float = Field(default=0.667, ge=0.1, le=1.2)
     noise_scale_duration: float = Field(default=0.8, ge=0.1, le=1.5)
     sentence_pause_ms: int = Field(default=260, ge=0, le=1500)
+    expression_mode: str = Field(default="auto")
 
 
 class SetDefaultModelRequest(BaseModel):
@@ -90,11 +124,14 @@ async def serve_index() -> HTMLResponse:
 @app.get("/api/status")
 async def get_status() -> Dict[str, Any]:
     runtime = tts_engine.get_runtime_info()
-    models = tts_engine.list_models()
+    runtime["indicf5_available"] = cloner_engine.is_available()
+    models = get_all_models()
     ds = dataset_manager.get_summary()
     return {
         "runtime": runtime,
-        "custom_model_count": sum(1 for m in models if m["type"] == "custom"),
+        "custom_model_count": sum(1 for m in models if m["type"] in ("custom", "clone")),
+        "cloned_voice_count": sum(1 for m in models if m["type"] == "clone"),
+        "default_model_id": get_default_model_id(),
         "dataset": {
             "clip_count": ds["clip_count"],
             "total_duration_min": ds["total_duration_min"],
@@ -106,33 +143,103 @@ async def get_status() -> Dict[str, Any]:
 @app.get("/api/models")
 async def list_models() -> Dict[str, Any]:
     return {
-        "models": tts_engine.list_models(),
-        "default_model_id": tts_engine.get_default_model_id(),
+        "models": get_all_models(),
+        "default_model_id": get_default_model_id(),
     }
 
 
 @app.post("/api/models/default")
 async def set_default_model(req: SetDefaultModelRequest) -> Dict[str, Any]:
     try:
-        saved = tts_engine.set_default_model_id(req.model_id)
+        saved = set_default_model_id(req.model_id)
         return {"default_model_id": saved}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@app.post("/api/clone/create")
+async def create_cloned_voice(
+    audio: UploadFile = File(...),
+    name: str = Form(...),
+    language: str = Form("tel"),
+    ref_text: Optional[str] = Form(None),
+    set_default: bool = Form(True),
+) -> Dict[str, Any]:
+    raw_bytes = await audio.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded audio file is empty.")
+    try:
+        profile = cloner_engine.create_cloned_voice(
+            audio_bytes=raw_bytes,
+            original_filename=audio.filename or "voice.mp3",
+            name=name,
+            language=language,
+            manual_ref_text=ref_text,
+        )
+        model_id = f"clone:{profile['slug']}"
+        if set_default:
+            set_default_model_id(model_id)
+        return {
+            "cloned": True,
+            "model_id": model_id,
+            "is_default": set_default,
+            "profile": profile,
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Voice cloning failed: {exc}") from exc
+
+
+@app.delete("/api/clone/{slug}")
+async def delete_cloned_voice(slug: str) -> Dict[str, Any]:
+    if cloner_engine.delete_cloned_voice(slug):
+        return {"deleted": True}
+    raise HTTPException(status_code=404, detail="Cloned voice not found.")
+
+
 @app.post("/api/tts/generate")
 async def generate_speech(req: GenerateRequest) -> Dict[str, Any]:
-    selected_model = req.model_id or tts_engine.get_default_model_id()
+    selected_model = req.model_id or get_default_model_id()
+    expressions_used: Optional[List[str]] = None
     try:
-        result = tts_engine.synthesize(
-            text=req.text,
-            model_id=selected_model,
-            output_format=req.output_format,
-            speaking_rate=req.speaking_rate,
-            noise_scale=req.noise_scale,
-            noise_scale_duration=req.noise_scale_duration,
-            sentence_pause_ms=req.sentence_pause_ms,
-        )
+        if selected_model.startswith("clone:"):
+            slug = selected_model.split("clone:", 1)[1]
+            res_dict = cloner_engine.synthesize_cloned(
+                text=req.text,
+                slug=slug,
+                output_format=req.output_format,
+                expression_mode=req.expression_mode,
+                sentence_pause_ms=req.sentence_pause_ms,
+                speaking_rate=req.speaking_rate,
+            )
+            out_path = res_dict["output_path"]
+            filename = res_dict["filename"]
+            fmt = res_dict["format"]
+            duration_sec = res_dict["duration_sec"]
+            sample_rate = res_dict["sample_rate"]
+            generation_sec = res_dict["generation_sec"]
+            chunks_count = res_dict["chunks_count"]
+            device_used = res_dict["device_used"]
+            expressions_used = res_dict.get("expressions_used")
+        else:
+            result = tts_engine.synthesize(
+                text=req.text,
+                model_id=selected_model,
+                output_format=req.output_format,
+                speaking_rate=req.speaking_rate,
+                noise_scale=req.noise_scale,
+                noise_scale_duration=req.noise_scale_duration,
+                sentence_pause_ms=req.sentence_pause_ms,
+            )
+            out_path = result.output_path
+            filename = result.filename
+            fmt = result.format
+            duration_sec = result.duration_sec
+            sample_rate = result.sample_rate
+            generation_sec = result.generation_sec
+            chunks_count = result.chunks_count
+            device_used = result.device_used
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -140,23 +247,22 @@ async def generate_speech(req: GenerateRequest) -> Dict[str, Any]:
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Speech generation failed: {exc}") from exc
 
-    audio_bytes = result.output_path.read_bytes()
-    mime_type = "audio/mpeg" if result.format == "mp3" else "audio/wav"
-    # Inline base64 ensures stateless cloud deployments (like Vercel) play & download
-    # reliably without depending on sticky container filesystems.
+    audio_bytes = out_path.read_bytes()
+    mime_type = "audio/mpeg" if fmt == "mp3" else "audio/wav"
     audio_b64 = base64.b64encode(audio_bytes).decode("ascii") if len(audio_bytes) <= 3_000_000 else None
 
     return {
-        "filename": result.filename,
-        "format": result.format,
+        "filename": filename,
+        "format": fmt,
         "mime_type": mime_type,
-        "duration_sec": result.duration_sec,
-        "sample_rate": result.sample_rate,
-        "generation_sec": result.generation_sec,
-        "chunks_count": result.chunks_count,
-        "device_used": result.device_used,
-        "audio_url": f"/media/outputs/{result.filename}",
-        "download_url": f"/api/outputs/{result.filename}/download",
+        "duration_sec": duration_sec,
+        "sample_rate": sample_rate,
+        "generation_sec": generation_sec,
+        "chunks_count": chunks_count,
+        "device_used": device_used,
+        "expressions_used": expressions_used,
+        "audio_url": f"/media/outputs/{filename}",
+        "download_url": f"/api/outputs/{filename}/download",
         "audio_base64": audio_b64,
     }
 

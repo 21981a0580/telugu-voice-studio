@@ -70,12 +70,26 @@ async function loadModels(selectId = null) {
     const prevValue = selectId || select.value;
     select.innerHTML = "";
 
+    const clonedVoices = state.models.filter((m) => m.type === "clone");
     const customModels = state.models.filter((m) => m.type === "custom");
-    const baseModels = state.models.filter((m) => m.type !== "custom");
+    const baseModels = state.models.filter((m) => m.type !== "custom" && m.type !== "clone");
+
+    if (clonedVoices.length > 0) {
+      const grp = document.createElement("optgroup");
+      grp.label = "✨ Expressive Cloned Voices (IndicF5)";
+      clonedVoices.forEach((m) => {
+        const opt = document.createElement("option");
+        opt.value = m.id;
+        const defTag = m.id === state.defaultModelId ? " ★ Default" : "";
+        opt.textContent = `${m.name} (${m.language_label})${defTag}`;
+        grp.appendChild(opt);
+      });
+      select.appendChild(grp);
+    }
 
     if (customModels.length > 0) {
       const grp = document.createElement("optgroup");
-      grp.label = "★ Your Custom Trained Voices";
+      grp.label = "★ Fine-Tuned Custom Voices (VITS)";
       customModels.forEach((m) => {
         const opt = document.createElement("option");
         opt.value = m.id;
@@ -100,12 +114,15 @@ async function loadModels(selectId = null) {
       select.value = prevValue;
     } else if (state.defaultModelId && state.models.some((m) => m.id === state.defaultModelId)) {
       select.value = state.defaultModelId;
+    } else if (clonedVoices.length > 0) {
+      select.value = clonedVoices[0].id;
     } else if (customModels.length > 0) {
       select.value = customModels[0].id;
     } else {
       select.value = "base:facebook/mms-tts-tel";
     }
     updateModelDesc();
+    renderClonedVoicesList(clonedVoices);
     renderCustomModelsList(customModels);
   } catch (err) {
     showToast("Failed to load models", "error");
@@ -116,6 +133,77 @@ function updateModelDesc() {
   const id = $("modelSelect").value;
   const found = state.models.find((m) => m.id === id);
   $("modelDesc").textContent = found ? found.description : "";
+}
+
+function renderClonedVoicesList(clonedVoices) {
+  const wrap = $("clonedVoicesList");
+  if (!wrap) return;
+  if (!clonedVoices.length) {
+    wrap.innerHTML =
+      '<p class="empty">No cloned voices yet. Upload an audio recording (10s – 10 min) on the left and click Clone Voice!</p>';
+    return;
+  }
+  wrap.innerHTML = "";
+  clonedVoices.forEach((m) => {
+    const isDef = m.id === state.defaultModelId;
+    const styleBadges = (m.styles || [])
+      .map((s) => `<span class="badge" style="font-size:11px;margin-right:4px;">${escapeHtml(s)}</span>`)
+      .join("");
+    const durLabel = m.source_duration_sec ? `${(m.source_duration_sec / 60).toFixed(1)} min source` : "";
+    const div = document.createElement("div");
+    div.className = "list-item";
+    div.innerHTML = `
+      <div class="list-item-top">
+        <div>
+          <div class="list-item-title">${escapeHtml(m.name)} ${isDef ? '<span class="badge">★ Default</span>' : ""}</div>
+          <div class="list-item-meta">${escapeHtml(m.language_label)} · ${escapeHtml(durLabel)}</div>
+        </div>
+      </div>
+      <div style="margin:6px 0 8px;">${styleBadges}</div>
+      <div class="inline-actions">
+        ${isDef ? "" : `<button class="btn secondary sm def-clone-btn" data-id="${escapeHtml(m.id)}">Set Default</button>`}
+        <button class="btn primary sm use-clone-btn" data-id="${escapeHtml(m.id)}">Use Voice</button>
+        <button class="btn ghost sm del-clone-btn" data-slug="${escapeHtml(m.slug)}">Delete</button>
+      </div>
+    `;
+    wrap.appendChild(div);
+  });
+
+  wrap.querySelectorAll(".def-clone-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const res = await fetch("/api/models/default", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model_id: btn.dataset.id }),
+      });
+      if (res.ok) {
+        showToast("Default voice updated!", "success");
+        await loadModels(btn.dataset.id);
+      }
+    });
+  });
+
+  wrap.querySelectorAll(".use-clone-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      $("modelSelect").value = btn.dataset.id;
+      updateModelDesc();
+      document.querySelector('.tab[data-tab="generate"]').click();
+      showToast("Cloned voice selected!", "success");
+    });
+  });
+
+  wrap.querySelectorAll(".del-clone-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const slug = btn.dataset.slug;
+      if (!confirm(`Delete cloned voice "${slug}"?`)) return;
+      const res = await fetch(`/api/clone/${encodeURIComponent(slug)}`, { method: "DELETE" });
+      if (res.ok) {
+        showToast("Cloned voice deleted");
+        await loadModels();
+        await refreshStatus();
+      }
+    });
+  });
 }
 
 function renderCustomModelsList(customModels) {
@@ -183,6 +271,50 @@ function renderCustomModelsList(customModels) {
 
 $("modelSelect").addEventListener("change", updateModelDesc);
 $("refreshModelsBtn").addEventListener("click", () => loadModels());
+if ($("refreshClonesBtn")) {
+  $("refreshClonesBtn").addEventListener("click", () => loadModels());
+}
+
+if ($("cloneVoiceForm")) {
+  $("cloneVoiceForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const file = $("cloneAudioInput").files[0];
+    const name = $("cloneNameInput").value.trim();
+    const lang = $("cloneLangSelect").value;
+    if (!file || !name) return;
+
+    $("cloneVoiceBtn").disabled = true;
+    $("cloneStatus").textContent = "Analyzing audio, extracting expressive styles & transcribing anchors (~30–60s)...";
+
+    try {
+      const fd = new FormData();
+      fd.append("audio", file, file.name);
+      fd.append("name", name);
+      fd.append("language", lang);
+      fd.append("set_default", $("cloneSetDefaultCheck").checked ? "true" : "false");
+      const manualTxt = $("cloneRefTextInput").value.trim();
+      if (manualTxt) fd.append("ref_text", manualTxt);
+
+      const res = await fetch("/api/clone/create", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Voice cloning failed");
+
+      $("cloneNameInput").value = "";
+      $("cloneAudioInput").value = "";
+      $("cloneRefTextInput").value = "";
+      const styleCount = Object.keys(data.profile.styles || {}).length;
+      $("cloneStatus").textContent = `Cloned "${name}" with ${styleCount} expressive style(s)! Ready to generate speech.`;
+      showToast(`Voice "${name}" cloned and ready!`, "success");
+      await loadModels(data.model_id);
+      await refreshStatus();
+    } catch (err) {
+      $("cloneStatus").textContent = "";
+      showToast(err.message, "error");
+    } finally {
+      $("cloneVoiceBtn").disabled = false;
+    }
+  });
+}
 
 // ---------- Tab 1: Generate Speech ----------
 $("ttsText").addEventListener("input", () => {
@@ -234,6 +366,7 @@ $("generateBtn").addEventListener("click", async () => {
         speaking_rate: parseFloat($("speedRange").value),
         noise_scale: parseFloat($("expressiveRange").value),
         sentence_pause_ms: parseInt($("pauseRange").value, 10),
+        expression_mode: $("expressionSelect") ? $("expressionSelect").value : "auto",
       }),
     });
 
@@ -255,8 +388,12 @@ $("generateBtn").addEventListener("click", async () => {
       downloadHref = state.lastBlobUrl;
     }
 
+    const expTag =
+      data.expressions_used && data.expressions_used.length
+        ? ` · Expression: ${data.expressions_used.join(", ")}`
+        : "";
     $("resultFilename").textContent = data.filename;
-    $("resultMeta").textContent = `${data.duration_sec}s · ${data.format.toUpperCase()} · Generated in ${data.generation_sec}s (${data.device_used.toUpperCase()})`;
+    $("resultMeta").textContent = `${data.duration_sec}s · ${data.format.toUpperCase()} · Generated in ${data.generation_sec}s (${data.device_used.toUpperCase()})${expTag}`;
     $("resultDownload").href = downloadHref;
     $("resultDownload").download = data.filename;
     $("resultAudio").src = playbackUrl;
